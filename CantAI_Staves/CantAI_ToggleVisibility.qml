@@ -3,7 +3,7 @@ import MuseScore 3.0
 import "cantai.js" as Cantai
 
 MuseScore {
-    version: "0.3.5"
+    version: "0.4.0"
     title: "Toggle CantAI Staves visibility"
     description: "Shows the CantAI staves if they're hidden, or hides them if any are showing."
     categoryCode: "CantAI"

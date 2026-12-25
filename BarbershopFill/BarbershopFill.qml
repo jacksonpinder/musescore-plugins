@@ -21,7 +21,7 @@ import "planner.js" as Planner
 MuseScore {
     title: "Make it homorhythmic"
     description: "Copies the Lead's rhythm (top staff, voice 2) into Tenor, Bari and Bass as placeholder notes for Re-pitch mode. Falls back to another entered part when the Lead is empty."
-    version: "1.0"
+    version: "1.1"
     categoryCode: "composing-arranging-tools"
     requiresScore: true
 

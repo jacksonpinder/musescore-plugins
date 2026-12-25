@@ -10,7 +10,7 @@ import "tempo.js" as Tempo
 
 MuseScore {
     id: root
-    version: "1.0"
+    version: "1.1"
     title: "Tap Rubato"
     description: "Tap every beat of a selected passage. Writes hidden tempo markings so playback follows your taps."
     categoryCode: "playback"

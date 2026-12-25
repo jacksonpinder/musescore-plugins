@@ -22,7 +22,7 @@ MuseScore {
     id: window
     title: "Lyrics Hyphenation Check"
     description: "Checks that lyric syllables are split where a dictionary splits the word, and steps through the ones that aren't."
-    version: "1.0"
+    version: "1.1"
     categoryCode: "lyrics"
     requiresScore: true
     pluginType: "dialog"

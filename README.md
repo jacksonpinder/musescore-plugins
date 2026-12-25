@@ -24,7 +24,8 @@ They then show up in the **Plugins** menu. Give the ones you use most a keyboard
 **Home > Plugins**, select the plugin and click **Edit shortcut**.
 
 They don't work in MuseScore 3, and the CantAI plugins need MuseScore 4.7 or newer. Most of
-them edit the open score, so try a new one on a copy first.
+them edit the open score, so try a new one on a copy first. The newest versions (CantAI 0.4.0, and
+1.1 of three others) have only been tested outside MuseScore so far.
 
 ## Make it homorhythmic
 
@@ -38,7 +39,8 @@ tuplets and beaming. Then switch to Re-pitch mode (Ctrl+Shift+I) and type just t
   voices 1 and 2 of the bottom staff.
 - **Where it works:** the selected measures, or the whole score if nothing is selected.
 - **If the Lead is empty in a measure:** it uses the Bass, Tenor or Bari rhythm, in that order.
-- **Left alone:** a part that already has notes there. Nested tuplets aren't copied.
+- **Left alone:** a part that already has notes there, and a tuplet inside a tuplet. A small window
+  lists what it skipped.
 
 One Ctrl+Z undoes it all. To change the placeholder notes, edit `PLACEHOLDERS` in `planner.js`.
 
@@ -50,8 +52,8 @@ voice on a staff of its own, keep those staves and your score matched in either 
 or hide them. They need the same two-staff layout as above, on the top two staves of the score.
 
 - **Build staves** adds a Tenor, Lead, Bari and Bass staff, fills in missing lyrics from the other
-  parts, and hides the four staves. Run it again to rebuild them from your score, which removes any
-  changes you made on them.
+  parts, and hides the four staves. Run it again to rebuild them from your score. If you changed
+  notes or lyrics on them, it asks first.
 - **Update CantAI to match original** copies your note and lyric changes to the CantAI staves.
 - **Update original to match CantAI** copies note changes back to the two barbershop staves.
 - **Toggle CantAI Staves visibility** shows or hides the four staves.
@@ -63,16 +65,18 @@ and turn off **Toggle track mute by showing/hiding instruments** under **Mixer**
 
 Good to know:
 
-- An update rewrites every measure where the two sides differ. If you changed both sides, even in
-  different measures, the side you update from wins everywhere.
-- Lyrics you edited on a CantAI staff stay, except in measures whose notes the update rewrites.
-- Updating the original keeps its lyrics and articulations, but the rewritten measures lose grace
-  notes, special noteheads, fingerings and lyric extender lines in that voice.
-- The original must stay on the top two staves. Don't run an update after adding a staff above them.
+- An update copies the measures you changed on the side you update from. Measures you changed only on
+  the other side stay, and it names them.
+- It leaves a measure alone and says why if both sides changed, if it can't tell which side did, if
+  the copy would delete all its notes, or if it would remove grace notes, special noteheads,
+  fingerings or similar markings. To go ahead anyway, run the same plugin again within 10 minutes.
+- The first update of a score built with an older version asks this way wherever the two sides
+  differ.
+- Lyrics you edited on a CantAI staff stay.
+- The original must stay on the top two staves. If you add a staff above them, updates stop and
+  tell you.
 - Undo takes several steps after a build or update.
 - A tuplet inside a tuplet is skipped and listed in the report.
-- Version 0.3.5 fixes ties over a bar line, which could need two updates to show up. So far that fix
-  has only been tested outside MuseScore, so try it on a copy of your score.
 
 This isn't an official Cantai project.
 
@@ -90,7 +94,7 @@ I kept googling how to hyphenate words, so this checks them against a dictionary
 
 It steps through English words that aren't split where the dictionary splits them, like *fi-nish*
 for *fin-ish*. For each one you can fix it, edit the suggestion, skip it or ignore that word. **Fix
-all** corrects the rest at once.
+all** corrects the rest at once. If only part of a syllable is bold or italic, fix that word by hand.
 
 Fixes only move letters between syllables, so the notes under them don't change. Words sung with
 fewer syllables (*won-derful*) pass if their breaks match the dictionary. Words sung with more
@@ -116,9 +120,10 @@ It writes hidden tempo markings that follow your taps, then goes back to the ori
 the passage. Hidden tempo markings already in the selection are replaced. Visible ones stay, but
 their playback speed changes. One Ctrl+Z undoes it all.
 
-Take out gradual tempo lines (*rit.*, *accel.*) and fermatas in the passage first, or turn off their
-playback, because MuseScore still plays them on top of your taps. If an *a tempo* follows the
-passage, set its tempo yourself, because it picks up the last tapped tempo.
+In the passage, **Apply** also turns off playback of fermatas and gradual tempo lines (*rit.*,
+*accel.*), because they would play on top of your taps. They stay on the page. If a line runs past
+the selection, it asks you to select all of it first. Before MuseScore 4.7 it can't see those lines,
+so turn off their playback yourself.
 
 ## Tests
 

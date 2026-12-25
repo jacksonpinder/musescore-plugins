@@ -3,7 +3,7 @@ import MuseScore 3.0
 import "cantai.js" as Cantai
 
 MuseScore {
-    version: "0.3.5"
+    version: "0.4.0"
     title: "Update original to match CantAI"
     description: "Copies note changes made on the CantAI staves back into the two barbershop staves (notes, rhythms, ties, slurs; no lyrics or markings)."
     categoryCode: "CantAI"
