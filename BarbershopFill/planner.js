@@ -92,7 +92,8 @@ function isValidDuration(n, d) {
 
 // Source chords/rests that start inside [a, b), minus any tuplet that is
 // nested or only partly inside the range (it can't be rebuilt faithfully).
-function prepareSource(crs, a, b) {
+// left.tuplet is set when there was one.
+function prepareSource(crs, a, b, left) {
     var inRange = [];
     var seen = {};
     var bad = {};
@@ -116,6 +117,7 @@ function prepareSource(crs, a, b) {
         if (cr.tuplet) {
             var k = cr.tuplet.key;
             if (bad[k] || seen[k] !== cr.tuplet.count || cr.tuplet.key < a) {
+                left.tuplet = true;
                 continue;
             }
         }
@@ -155,21 +157,23 @@ function hasChordOverlapping(crs, start, end) {
 
 // meas: { number, a, b, tracks: { <track>: [cr, ...] } }  (all crs in the
 // measure for each track, not only those inside [a, b)).
-// Returns { source, writes: [{ target, sourceTrack, crs }], skipped: [role names] }.
+// Returns { source, writes: [{ target, sourceTrack, crs }], skipped: [role
+// names], tuplet: true if one was left out }.
 function planMeasure(meas, roles) {
     var src = null;
     var srcList = null;
+    var left = { tuplet: false };
     var i, name;
     for (i = 0; i < ROLE_ORDER.length; i++) {
         name = ROLE_ORDER[i];
-        var list = prepareSource(meas.tracks[roles[name].track] || [], meas.a, meas.b);
+        var list = prepareSource(meas.tracks[roles[name].track] || [], meas.a, meas.b, left);
         if (hasChord(list)) {
             src = roles[name];
             srcList = list;
             break;
         }
     }
-    var result = { source: src ? src.name : null, writes: [], skipped: [] };
+    var result = { source: src ? src.name : null, writes: [], skipped: [], tuplet: left.tuplet };
     if (!src) {
         return result;
     }
@@ -188,6 +192,39 @@ function planMeasure(meas, roles) {
         }
     }
     return result;
+}
+
+// What the run left out, one line per kind of thing, for the message window.
+// failed: numbers of the measures where a tuplet couldn't be built.
+function leftOut(plans, failed) {
+    var lines = [];
+    var tuplets = failed.slice();
+    ["tenor", "lead", "bari", "bass"].forEach(function (name) {
+        var had = plans.filter(function (p) { return p.skipped.indexOf(name) >= 0; });
+        if (had.length > 0) {
+            lines.push(name.charAt(0).toUpperCase() + name.slice(1) + " already has notes in "
+                + measureList(had.map(function (p) { return p.measure; })) + ".");
+        }
+    });
+    plans.forEach(function (p) { if (p.tuplet) tuplets.push(p.measure); });
+    if (tuplets.length > 0) {
+        lines.push("A tuplet couldn't be copied in " + measureList(tuplets) + ".");
+    }
+    return lines;
+}
+
+// [3, 1, 2, 7] -> "mm. 1-3, 7"
+function measureList(numbers) {
+    var sorted = numbers.slice().sort(function (x, y) { return x - y; });
+    var parts = [];
+    for (var i = 0; i < sorted.length; i++) {
+        var from = sorted[i];
+        while (i + 1 < sorted.length && sorted[i + 1] <= sorted[i] + 1) {
+            i++;
+        }
+        parts.push(from === sorted[i] ? "" + from : from + "-" + sorted[i]);
+    }
+    return (sorted[0] === sorted[sorted.length - 1] ? "m. " : "mm. ") + parts.join(", ");
 }
 
 function key(track, tick) {

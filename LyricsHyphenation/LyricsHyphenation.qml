@@ -426,7 +426,7 @@ MuseScore {
         }
         curScore.endCmd();
         scan(null);
-        status.text = qsTr("Fixed %1 words.").arg(fixed) + " "
+        status.text = (fixed === 1 ? qsTr("Fixed 1 word.") : qsTr("Fixed %1 words.").arg(fixed)) + " "
             + (byHand > 0 ? qsTr("Fix %1 by hand: only part of a syllable is formatted.").arg(byHand) + " " : "")
             + summaryText();
     }

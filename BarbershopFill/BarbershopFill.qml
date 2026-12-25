@@ -25,6 +25,12 @@ MuseScore {
     categoryCode: "composing-arranging-tools"
     requiresScore: true
 
+    Message {
+        id: message
+        title: "Make it homorhythmic"
+        onDone: quit()
+    }
+
     function measureOf(el) {
         var p = el;
         while (p && p.type != Element.MEASURE) {
@@ -197,7 +203,7 @@ MuseScore {
         return !!(c.element && c.element.tuplet);
     }
 
-    function executeWrite(op, written, ties, report) {
+    function executeWrite(op, written, ties, failed) {
         var c = curScore.newCursor();
         var tgt = op.target.track;
         if (!moveTo(c, op.sourceTrack, tgt, op.crs[0].tick)) {
@@ -211,7 +217,7 @@ MuseScore {
             if (cr.tuplet && cr.tupletStart) {
                 tupletOk[cr.tuplet.key] = makeTuplet(c, op, cr, pitch);
                 if (!tupletOk[cr.tuplet.key]) {
-                    report.push("m. " + op.measure + " " + op.target.name + ": couldn't build a tuplet");
+                    failed.push(op.measure);
                 }
             }
             if (cr.tuplet && !tupletOk[cr.tuplet.key]) {
@@ -269,8 +275,7 @@ MuseScore {
         var range = readRange();
         var staves = Planner.pickStaves(range.startStaff, curScore.nstaves);
         if (!staves) {
-            console.log("Barbershop fill: needs a score with at least two staves.");
-            quit();
+            message.say("This needs a score with at least two staves.", []);
             return;
         }
         var roles = Planner.makeRoles(staves[0], staves[1]);
@@ -308,33 +313,36 @@ MuseScore {
 
         var written = {};
         var ties = [];
-        var report = [];
+        var failed = [];
+        var error = "";
         try {
             for (var p = 0; p < plans.length; p++) {
-                if (plans[p].skipped.length) {
-                    report.push("m. " + plans[p].measure + ": left " + plans[p].skipped.join(", ") + " alone (already has notes)");
-                }
                 for (var w = 0; w < plans[p].writes.length; w++) {
                     var op = plans[p].writes[w];
                     op.measure = plans[p].measure;
-                    executeWrite(op, written, ties, report);
+                    executeWrite(op, written, ties, failed);
                 }
             }
-            var tied = applyTies(ties, written);
+            applyTies(ties, written);
             curScore.endCmd();
-            console.log("Barbershop fill: " + Object.keys(written).length + " notes, " + tied + " ties");
         } catch (err) {
             curScore.endCmd(true);
-            console.log("Barbershop fill failed, changes rolled back: " + err);
-        }
-        for (var r = 0; r < report.length; r++) {
-            console.log("Barbershop fill: " + report[r]);
+            error = String(err);
         }
 
         curScore.selection.clear();
         if (range.restore) {
             curScore.selection.selectRange(range.start, range.restoreEnd, range.startStaff, range.endStaff);
         }
-        quit();
+
+        var left = Planner.leftOut(plans, failed);
+        if (error) {
+            message.say("Something went wrong, so nothing was changed.", [error]);
+        } else if (left.length > 0) {
+            var added = Object.keys(written).length;
+            message.say(added > 0 ? "Added " + added + " notes and left these alone:" : "Nothing was added.", left);
+        } else {
+            quit();
+        }
     }
 }
