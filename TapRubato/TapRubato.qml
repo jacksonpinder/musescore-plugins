@@ -3,7 +3,6 @@ import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import MuseScore 3.0
 
-// Tap Rubato
 // Select a range of measures, tap every beat (plus the downbeat right after
 // the selection), and the plugin writes hidden tempo markings so playback
 // follows your taps. One Ctrl+Z undoes the whole thing.
@@ -29,8 +28,6 @@ MuseScore {
     property string nextText: ""
 
     onRun: setup()
-
-    // ---------------- score helpers ----------------
 
     function crTrackAt(seg) {
         for (var tr = 0; tr < curScore.ntracks; tr++) {
@@ -71,8 +68,6 @@ MuseScore {
         if (den >= 8 && num % 3 === 0 && num > 3) return unit * 3; // compound meter: dotted beat
         return unit;
     }
-
-    // ---------------- setup ----------------
 
     function setup() {
         taps = [];
@@ -129,8 +124,6 @@ MuseScore {
         pad.forceActiveFocus();
     }
 
-    // ---------------- tapping ----------------
-
     function tap() {
         if (!ready || taps.length >= beats.length) return;
         var arr = taps.slice();
@@ -171,8 +164,6 @@ MuseScore {
         }
         return taps[n - 1];
     }
-
-    // ---------------- writing ----------------
 
     function writeTempo(seg, tempo) {
         var existing = tempoTextIn(seg);
@@ -240,8 +231,6 @@ MuseScore {
         curScore.endCmd();
         quit();
     }
-
-    // ---------------- UI ----------------
 
     Rectangle {
         anchors.fill: parent

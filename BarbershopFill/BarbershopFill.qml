@@ -1,27 +1,18 @@
-//=============================================================================
-//  Barbershop: Fill Harmony Rhythm
+// Copies the rhythm of the Lead into the other three barbershop parts as
+// placeholder notes, so the harmonies can be typed in with Re-pitch mode
+// (Ctrl+Shift+I). Rests, dots, tuplets, beaming and ties are copied. Ties
+// matter: Re-pitch treats a tied chain as one note.
 //
-//  For a two-staff barbershop layout:
-//    top staff    voice 1 = Tenor,  voice 2 = Lead
-//    bottom staff voice 1 = Bari,   voice 2 = Bass
+//   top staff     voice 1 = Tenor,  voice 2 = Lead
+//   bottom staff  voice 1 = Bari,   voice 2 = Bass
 //
-//  Copies the rhythm of the Lead (top staff, voice 2) into the other three
-//  parts as placeholder notes, so the harmonies can be typed in with
-//  Re-pitch mode (Ctrl+Shift+I). Rests, dots, tuplets, beaming and ties are
-//  copied. Ties matter: Re-pitch treats a tied chain as one note.
+// In a measure where the Lead has no notes, the first of Bass, Tenor and Bari
+// that has some supplies the rhythm. A part that already has notes where the
+// rhythm would go is left alone, so running it twice is safe.
 //
-//  Measure by measure, if the Lead has nothing entered, the first entered
-//  part in the order Bass, Tenor, Bari supplies the rhythm instead.
-//
-//  A part that already has notes where the rhythm would go is left alone,
-//  so running it twice, or over measures you've partly finished, is safe.
-//
-//  Scope: the range selection; the measures containing the selected items
-//  for a list selection; the whole score if nothing is selected.
-//  The staff pair is the first selected staff and the one below it.
-//
-//  Placeholder letters and octaves are set in planner.js (PLACEHOLDERS).
-//=============================================================================
+// It works on the selected range, the measures holding the selected items, or
+// the whole score if nothing is selected. The two staves are the first
+// selected staff and the one below it.
 
 import QtQuick 2.0
 import MuseScore 3.0

@@ -1,13 +1,5 @@
-//=============================================================================
-//  Select Voice 1
-//
-//  Filters the current selection (range or list) down to everything in
-//  voice 1: notes, rests, and attached items like articulations, lyrics and
-//  dynamics. One-shot - unlike the selection filter panel it doesn't stay on.
-//  Does nothing if nothing is selected.
-//
-//  Written against the MuseScore Studio 4.x plugin API. Not for MuseScore 3.
-//=============================================================================
+// Narrows the current selection to what's in voice 1. Unlike MuseScore's
+// selection filter, it doesn't stay on.
 
 import QtQuick 2.0
 import MuseScore 3.0

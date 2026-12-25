@@ -1,13 +1,6 @@
-//=============================================================================
-//  Shared logic for the "Select Voice N" plugins.
-//
-//  Narrows the current selection (range or list) down to the elements that
-//  belong to one voice: notes, rests, and everything attached to that voice
-//  (articulations, lyrics, dynamics, fingerings, slurs, hairpins, ...).
-//  The result is a one-off list selection; nothing stays filtered afterwards.
-//
-//  Written against the MuseScore Studio 4.x plugin API. Not for MuseScore 3.
-//=============================================================================
+// Shared by the three Select Voice plugins. Keeps the selected elements that
+// belong to one voice: notes, rests, and what is attached to them, like
+// articulations, lyrics, dynamics, slurs and hairpins.
 
 // Staff/system-level items that live on voice 1's track but aren't really
 // "in" voice 1. Built lazily because some enum names may not exist in every

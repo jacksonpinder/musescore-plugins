@@ -1,19 +1,9 @@
-//=============================================================================
-//  Add Lyrics Above Staff
+// Works like Add > Text > Lyrics (Ctrl+L), but puts the new syllable above the
+// staff and opens it for typing. MuseScore copies the placement of the lyric
+// being edited to the next one, so the lyrics that follow stay above too.
 //
-//  Works like Add > Text > Lyrics (Ctrl+L / Cmd+L), but the new syllable is
-//  placed ABOVE the staff and opens in edit mode.
-//
-//  Once you're typing, Space, Hyphen, Underscore and Enter behave as normal
-//  and keep the syllables above the staff: MuseScore copies the placement of
-//  the lyric you're editing onto the next one it creates.
-//
-//  Selection: a note, rest, chord, or an existing lyric (adds a new verse
-//  above the staff on that note, like Ctrl+L on a lyric adds a new verse).
-//
-//  Written against the MuseScore Studio 4.x plugin API (checked against the
-//  4.7.5 source). Not for MuseScore 3.
-//=============================================================================
+// Select a note, rest or chord, or a lyric to add another verse above the
+// staff on its note.
 
 import QtQuick 2.0
 import MuseScore 3.0

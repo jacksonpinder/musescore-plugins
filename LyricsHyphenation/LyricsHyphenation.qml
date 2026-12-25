@@ -1,26 +1,15 @@
-//=============================================================================
-//  Lyrics Hyphenation Check
+// Checks that English words in the lyrics are split where a dictionary splits
+// them ("fin-ish", not "fi-nish") and steps through the ones that aren't, like
+// a spell checker.
 //
-//  Checks that multi-syllable English words in the lyrics are split where a
-//  dictionary splits them ("fin-ish", not "fi-nish") and steps through the
-//  ones that aren't, like a spell checker:
-//    - jumps to each problem word and selects it ("3 of 12")
-//    - Fix uses the text in "Change to" (the dictionary's split, which you
-//      can edit first); Enter in that box = Fix
-//    - Skip / Previous move between problems; Ignore word skips that word
-//      everywhere until the dialog is closed; Fix all fixes every problem
-//  A fix only moves syllable breaks, so notes and syllable counts never
-//  change. Words sung with fewer syllables than the dictionary has are fine
-//  as long as each break is a dictionary break ("won-derful"); words sung
-//  with more syllables ("al-le-lu-i-a"), and words not in the word list,
-//  are left alone.
+// A fix only moves letters between syllables, so the notes and the number of
+// syllables never change. Words sung with fewer syllables than the dictionary
+// has are fine if each break is a dictionary break ("won-derful"). Words sung
+// with more syllables ("al-le-lu-i-a"), and words not in the list, are left
+// alone.
 //
-//  Breaks come from the public-domain Moby Hyphenator II word list
-//  (HyphenDict.js), plus rules for endings like -ing, -ed, -s, -ly.
-//
-//  Written against the MuseScore Studio 4.x plugin API (checked against the
-//  4.6/4.7 source). Not for MuseScore 3.
-//=============================================================================
+// The breaks come from HyphenDict.js, plus rules in Hyphenation.js for endings
+// like -ing, -ed, -s and -ly.
 
 import QtQuick
 import QtQuick.Controls
@@ -179,10 +168,6 @@ MuseScore {
         }
     }
 
-    //-------------------------------------------------------------------------
-    //  Lyrics as words
-    //-------------------------------------------------------------------------
-
     function plainTextOf(ly) {
         if (ly.plainText !== undefined)
             return ly.plainText;
@@ -283,10 +268,6 @@ MuseScore {
     function compareKeys(a, b) {
         return (a.tick - b.tick) || (a.line.track - b.line.track) || (a.line.verse - b.line.verse);
     }
-
-    //-------------------------------------------------------------------------
-    //  Checking
-    //-------------------------------------------------------------------------
 
     // Re-reads the score and checks every word. The current problem becomes
     // the first one at or after `from` (a problem-like key).
@@ -389,10 +370,6 @@ MuseScore {
         _ignored[p.word.toLowerCase()] = true;
         scan(p);
     }
-
-    //-------------------------------------------------------------------------
-    //  Fixing
-    //-------------------------------------------------------------------------
 
     // Rewrites the word's syllables from "fin-ish"-style text, keeping its
     // punctuation and any formatting around each syllable. Call inside
