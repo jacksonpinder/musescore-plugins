@@ -367,6 +367,55 @@ function changeSentences(changes) {
     return out;
 }
 
+var askReasons = {
+    unknown: "This score has no record of which side changed last in ",
+    undone: "It looks like an earlier update was undone in ",
+    empty: "This would delete every note in ",
+    both: "Both sides changed in ",
+    markings: "This would remove grace notes, noteheads, fingerings, lyric lines or similar markings in "
+};
+// items: [{role, measure}]. "Tenor and Lead m. 3; Bass mm. 5-6"
+function placesText(items) {
+    var byRole = [[], [], [], []];
+    for (var i = 0; i < items.length; i++) {
+        byRole[items[i].role].push(items[i].measure);
+    }
+    var groups = [];
+    for (var r = 0; r < 4; r++) {
+        var list = measureList(byRole[r]);
+        var g = null;
+        for (var k = 0; k < groups.length; k++) {
+            if (groups[k].list === list) {
+                g = groups[k];
+            }
+        }
+        if (byRole[r].length > 0 && g) {
+            g.roles.push(roles[r]);
+        } else if (byRole[r].length > 0) {
+            groups.push({ list: list, roles: [roles[r]] });
+        }
+    }
+    var out = [];
+    for (var j = 0; j < groups.length; j++) {
+        out.push((groups[j].roles.length === 4 ? "all four parts" : joinAnd(groups[j].roles)) + " " + groups[j].list);
+    }
+    return out.join("; ");
+}
+function reportAsks(asks) {
+    for (var reason in askReasons) {
+        var items = [];
+        for (var i = 0; i < asks.length; i++) {
+            if (asks[i].reason === reason) {
+                items.push(asks[i]);
+            }
+        }
+        if (items.length > 0) {
+            log("WARN  " + askReasons[reason] + placesText(items) + ", so I left "
+                + (items.length === 1 ? "it" : "those measures") + " alone.");
+        }
+    }
+}
+
 // Returns [tenorStaff, leadStaff, bariStaff, bassStaff] or null.
 function findCantai() {
     var res = [-1, -1, -1, -1];
@@ -578,9 +627,25 @@ function reportSilents(plan) {
     addAttention(msg);
 }
 
-// The lyric the plugin last planned for each CantAI chord, so a later
-// update can tell your hand edits apart from lyrics it should refresh.
-function saveSyncRecord(plan) {
+// What the plugins last left in step, kept in the score's properties:
+//   lyrics[role]         {tick: [text, syllabic]}, the lyric last planned
+//   oldLyrics[role]      {tick: [lyrics replaced earlier]}, null for none
+//   notes[role]          [[hash, hash without ties and slurs]] per measure
+//   replaced[side][role] {measure: [hashes of notes replaced earlier]}
+//   layout               hash of where the measures start
+//   source               which parts the top two staves belong to
+//   confirm              what a second run would go ahead with
+// Undo doesn't bring these properties back, so the "replaced" lists are how an
+// update notices that an earlier one was undone.
+function newSyncRecord() {
+    return { v: 2, lyrics: null, oldLyrics: [{}, {}, {}, {}], notes: null,
+             replaced: { original: [{}, {}, {}, {}], cantai: [{}, {}, {}, {}] },
+             layout: "", source: null, confirm: null };
+}
+function saveSyncRecord(record) {
+    curScore.setMetaTag(syncTagName, JSON.stringify(record));
+}
+function plannedLyrics(plan) {
     var out = [];
     for (var r = 0; r < 4; r++) {
         var m = {};
@@ -592,21 +657,88 @@ function saveSyncRecord(plan) {
         }
         out.push(m);
     }
-    curScore.setMetaTag(syncTagName, JSON.stringify({ v: 1, roles: out }));
+    return out;
 }
 function loadSyncRecord() {
-    var t = curScore.metaTag(syncTagName);
-    if (!t || t.length === 0) {
-        return null;
-    }
+    var record = newSyncRecord();
+    var saved = null;
     try {
-        var o = JSON.parse(t);
-        if (o && o.v === 1 && o.roles && o.roles.length === 4) {
-            return o.roles;
-        }
+        saved = JSON.parse(curScore.metaTag(syncTagName) || "null");
     } catch (e) {
+        log("INFO  The saved sync record can't be read; starting a new one.");
     }
-    return null;
+    if (saved && saved.v === 2) {
+        for (var key in record) {
+            if (saved[key]) {
+                record[key] = saved[key];
+            }
+        }
+    } else if (saved && saved.v === 1 && saved.roles) {
+        record.lyrics = saved.roles;       // written by 0.3.5 and older
+    }
+    if (record.layout !== measureLayout()) {
+        record.notes = null;               // measures were added or removed
+    }
+    return record;
+}
+function measureLayout() {
+    var starts = [];
+    for (var i = 0; i < measures.length; i++) {
+        starts.push(measures[i].start);
+    }
+    return hash(starts.join(",") + "," + (measures.length ? measures[measures.length - 1].end : ""));
+}
+
+// A short fingerprint of a string (cyrb53).
+function hash(text) {
+    var a = 0xdeadbeef, b = 0x41c6ce57;
+    for (var i = 0; i < text.length; i++) {
+        var c = text.charCodeAt(i);
+        a = Math.imul(a ^ c, 2654435761);
+        b = Math.imul(b ^ c, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+
+// Asks before replacing anything: the first run only reports what it left
+// alone, and running the same plugin again soon goes ahead. `what` describes
+// exactly what would be replaced, so any change in between asks again.
+var confirmMinutes = 10;
+function isConfirmed(record, mode, what) {
+    var c = record.confirm;
+    return !!c && c.mode === mode && c.what === hash(what) && Date.now() < c.until;
+}
+function askToConfirm(record, mode, what) {
+    record.confirm = { mode: mode, what: hash(what), until: Date.now() + confirmMinutes * 60000 };
+}
+
+// The original has to be on the top two staves. Returns why not, or "".
+function sourceStaffProblem(staves, record) {
+    for (var i = 0; i < staves.length; i++) {
+        if (staves[i] < 2) {
+            return "A CantAI staff is among the top two staves, where the original has to be. Move it back down.";
+        }
+    }
+    var now = sourceParts();
+    if (record.source && record.source.join("|") !== now.join("|")) {
+        return "The top two staves aren't the ones the CantAI staves were built from (they were \""
+               + record.source.join("\" and \"") + "\", now \"" + now.join("\" and \"") + "\").";
+    }
+    return "";
+}
+function sourceParts() {
+    var out = [];
+    for (var s = 0; s < 2; s++) {
+        var parts = curScore.parts;
+        for (var i = 0; i < parts.length; i++) {
+            if (parts[i].startTrack <= s * 4 && s * 4 < parts[i].endTrack) {
+                out.push(partName(parts[i]));
+            }
+        }
+    }
+    return out;
 }
 
 function anyCantaiShown(staves) {
@@ -692,7 +824,7 @@ function stepStaves() {
     }
     var found = findCantai();
     if (found) {
-        log("PASS  Reusing CantAI staves at " + found.join(", "));
+        log("PASS  Using the CantAI staves at " + found.join(", "));
         found.reused = true;
         return found;
     }
@@ -994,7 +1126,7 @@ function stepLyricsBelow(staves) {
 }
 
 // Fill in lyrics on notes that start a new syllable but have none.
-function stepPropagate(staves) {
+function stepPropagate(staves, before) {
     log("== Step 4: fill in lyrics ==");
     var plan = computePlan(cantaiSources(staves));
     var pos = plan.pos;
@@ -1064,10 +1196,101 @@ function stepPropagate(staves) {
         }
     }
     check(written === expectedWritten, "Lyrics in the score match the plan", written + "/" + expectedWritten);
-    saveSyncRecord(plan);
+    recordBuild(staves, plan, before);
     log("INFO  Saved the sync record (used by the two Update plugins)");
     reportSilents(plan);
     return true;
+}
+
+// What you changed on the CantAI staves since the last run, which a rebuild
+// would remove.
+function cantaiEdits(staves, record) {
+    var out = { places: [], lyrics: [], states: [] };
+    var plan = record.lyrics ? null : computePlan(originalSources());
+    for (var r = 0; r < 4; r++) {
+        var mine = measureStates(partOn("cantai", r, staves)), theirs = measureStates(partOn("original", r, staves));
+        for (var i = 0; i < measures.length; i++) {
+            var last = record.notes ? record.notes[r][i] : null;
+            if (mine[i].full !== theirs[i].full && !mine[i].empty && (!last || mine[i].full !== last[0])) {
+                out.places.push({ role: r, measure: i });
+                out.states.push(mine[i].full);
+            }
+        }
+        var expected = {};
+        for (var k = 0; plan && k < plan.pos[r].length; k++) {
+            expected[plan.pos[r][k].tick] = plan.pos[r][k].lyric || null;
+        }
+        var chords = collectCR(staves[r], 0);
+        for (var c = 0; c < chords.length; c++) {
+            if (chords[c].el.type !== Element.CHORD) {
+                continue;
+            }
+            var t = chords[c].tick;
+            var now = firstLyric(chords[c].el);
+            var was = plan ? expected[t] : recordedLyric(record, r, t);
+            var what = decideLyric(now, was, was, record.oldLyrics[r][t], true, false);
+            if (what === "keep") {
+                out.lyrics.push(roles[r] + " " + where(t) + " \"" + (now ? now.text : "") + "\"");
+            }
+        }
+    }
+    return out;
+}
+
+// Before a rebuild: true if there is nothing of yours to lose, or this is the
+// second run in a row.
+function mayRebuild(staves, record) {
+    var wrongStaves = sourceStaffProblem(staves, record);
+    if (Math.min.apply(null, staves) < 2) {
+        log("FAIL  " + wrongStaves + " Nothing was changed.");
+        return false;
+    }
+    var edits = cantaiEdits(staves, record);
+    var what = JSON.stringify([wrongStaves, edits.states, edits.lyrics]);
+    if ((!wrongStaves && edits.places.length === 0 && edits.lyrics.length === 0) || isConfirmed(record, "build", what)) {
+        return true;
+    }
+    if (wrongStaves) {
+        log("WARN  " + wrongStaves + " Building again copies from the staves that are on top now.");
+    }
+    if (edits.places.length > 0) {
+        log("WARN  " + (record.notes ? "You changed notes on the CantAI staves in "
+                                     : "The CantAI staves differ from the original in ")
+            + placesText(edits.places) + ". Building again replaces them with the original's.");
+    }
+    if (edits.lyrics.length > 0) {
+        log("WARN  You changed " + edits.lyrics.length + " lyric" + (edits.lyrics.length === 1 ? "" : "s")
+            + " on the CantAI staves, starting with " + edits.lyrics[0] + ". Building again removes "
+            + (edits.lyrics.length === 1 ? "it." : "them."));
+    }
+    askToConfirm(record, "build", what);
+    saveSyncRecord(record);
+    headline = "Nothing rebuilt yet";
+    addNote("To rebuild anyway, run " + title + " again within " + confirmMinutes + " minutes.");
+    return false;
+}
+
+// After a build both sides match everywhere.
+function recordBuild(staves, plan, before) {
+    var record = newSyncRecord();
+    record.notes = [];
+    for (var r = 0; r < 4; r++) {
+        record.notes.push(measureStates(partOn("cantai", r, staves)).map(function (m) { return [m.full, m.bare]; }));
+        for (var i = 0; before && i < before[r].length; i++) {
+            if (before[r][i].full !== record.notes[r][i][0]) {
+                record.replaced.cantai[r][i] = [before[r][i].full];
+            }
+        }
+        for (var k = 0; k < plan.pos[r].length; k++) {
+            if (plan.pos[r][k].added) {
+                rememberLyric(record, r, plan.pos[r][k].tick, null);
+            }
+        }
+    }
+    record.lyrics = plannedLyrics(plan);
+    record.layout = measureLayout();
+    record.source = sourceParts();
+    saveSyncRecord(record);
 }
 
 function runBuild() {
@@ -1079,6 +1302,13 @@ function runBuild() {
     var staves = stepStaves();
     if (!staves) {
         return;
+    }
+    var before = null;
+    if (staves.reused) {
+        if (!mayRebuild(staves, loadSyncRecord())) {
+            return;
+        }
+        before = [0, 1, 2, 3].map(function (r) { return measureStates(partOn("cantai", r, staves)); });
     }
     // Copy/paste hasn't been tried on hidden staves, so show them while
     // Build works; they're hidden again at the end.
@@ -1094,7 +1324,7 @@ function runBuild() {
         return;
     }
     log("");
-    if (stepPropagate(staves)) {
+    if (stepPropagate(staves, before)) {
         headline = staves.reused ? "CantAI staves rebuilt" : "CantAI staves built";
         notes = [(staves.reused ? "Rebuilt" : "Added") + " the CantAI Tenor, Lead, Bari, and Bass staves ("
                  + measures.length + " measures)."].concat(notes);
@@ -1107,8 +1337,8 @@ function runBuild() {
 // One string per measure describing the notes of one voice: position,
 // written length, tuplet, pitches, ties; plus the slurs that start or
 // end in the measure. Rests are ignored (a gap and a rest are the same
-// thing to a singer).
-function signatures(staffIdx, voice) {
+// thing to a singer). bare: leave out ties and slurs.
+function signatures(staffIdx, voice, bare) {
     var sig = [];
     for (var i = 0; i < measures.length; i++) {
         sig.push("");
@@ -1126,12 +1356,12 @@ function signatures(staffIdx, voice) {
         var ns = sortedNotes(e);
         var ps = [];
         for (var n = 0; n < ns.length; n++) {
-            ps.push(ns[n].pitch + (ns[n].tieForward ? "~" : ""));
+            ps.push(ns[n].pitch + (!bare && ns[n].tieForward ? "~" : ""));
         }
         sig[mi] += (items[k].tick - measures[mi].start) + "/" + d.numerator + ":" + d.denominator
                    + "/" + tup + "/" + ps.join(",") + ";";
     }
-    var sl = getSlurs(staffIdx)[voice];
+    var sl = bare ? [] : getSlurs(staffIdx)[voice];
     for (var j = 0; j < sl.length; j++) {
         var key = "S" + sl[j].start + "-" + sl[j].end + ";";
         var a = measureIndexOf(sl[j].start), b = measureIndexOf(sl[j].end);
@@ -1143,43 +1373,80 @@ function signatures(staffIdx, voice) {
     return sig;
 }
 
-function changedMeasures(src, dst) {
-    var a = signatures(src.staff, src.voice);
-    var b = signatures(dst.staff, dst.voice);
+// [{full, bare, empty}] per measure, hashed.
+function measureStates(at) {
+    var full = signatures(at.staff, at.voice, false), bare = signatures(at.staff, at.voice, true);
     var out = [];
-    for (var i = 0; i < measures.length; i++) {
-        if (a[i] !== b[i]) {
-            out.push(i);
-        }
+    for (var i = 0; i < full.length; i++) {
+        out.push({ full: hash(full[i]), bare: hash(bare[i]), empty: bare[i] === "" });
     }
     return out;
 }
 
+// What to do about a measure where the two sides differ. from/to: its state
+// on the side being copied from and to. last: [full, bare] from the last time
+// they matched. fromOld/toOld: notes earlier runs replaced on each side.
+// Returns "copy", "leave" (only the other side changed) or a reason to ask.
+function decideMeasure(from, to, last, fromOld, toOld) {
+    if (!last) {
+        return "unknown";
+    }
+    if (looksUndone(from, last, fromOld) || looksUndone(to, last, toOld)) {
+        return "undone";
+    }
+    if (to.full === last[0]) {
+        return from.empty && !to.empty ? "empty" : "copy";
+    }
+    return from.full === last[0] ? "leave" : "both";
+}
+// True for notes an earlier run replaced, or that run's notes without its
+// ties and slurs, which are undo steps of their own.
+function looksUndone(state, last, old) {
+    return !!old && state.full !== last[0] && (old.indexOf(state.full) >= 0 || state.bare === last[1]);
+}
+
 // Make dst's notes (voice dst.voice) match src's in the given measures:
-// notes, rests, tuplets, ties and slurs. Markings on dst are kept on
-// notes that stay on the same beat. keepLyrics: re-attach dst's own
-// lyrics the same way (used when writing into the original staves).
-function writeVoiceMeasures(src, dst, mlist, keepLyrics, res) {
+// notes, rests, tuplets, ties and slurs. Where the rhythm is the same, only
+// the pitches change and everything on the notes stays. Otherwise the measure
+// is rewritten, keeping lyrics and articulations on notes that stay on the
+// same beat. lostLyric(tick, lyric) says whether to report a lyric whose note
+// is gone.
+function writeVoiceMeasures(src, dst, mlist, lostLyric, res) {
     if (mlist.length === 0) {
         return true;
     }
-    var inSet = {};
+    var inSet = {}, rewrite = {}, samePlaces = [];
     for (var q = 0; q < mlist.length; q++) {
         inSet[mlist[q]] = true;
+        if (sameRhythm(src, dst, mlist[q])) {
+            samePlaces.push(mlist[q]);
+        } else {
+            rewrite[mlist[q]] = true;
+        }
     }
 
     curScore.startCmd("CantAI: rewrite measures");
     try {
-        // Slurs on dst that start or end in these measures go first; the
-        // ones src has are put back afterwards.
+        // Slurs on dst that touch these measures go first, unless src has the
+        // same one and its notes stay. fixSlurs adds the missing ones.
+        var wanted = {};
+        var ssl = getSlurs(src.staff)[src.voice];
+        for (var w = 0; w < ssl.length; w++) {
+            wanted[ssl[w].start + "-" + ssl[w].end] = true;
+        }
         var dsl = getSlurs(dst.staff)[dst.voice];
         for (var s = 0; s < dsl.length; s++) {
-            if (inSet[measureIndexOf(dsl[s].start)] || inSet[measureIndexOf(dsl[s].end)]) {
+            var a = measureIndexOf(dsl[s].start), b = measureIndexOf(dsl[s].end);
+            var stays = wanted[dsl[s].start + "-" + dsl[s].end] && !rewrite[a] && !rewrite[b];
+            if ((inSet[a] || inSet[b]) && !stays) {
                 removeElement(dsl[s].el);
             }
         }
-        for (var i = 0; i < mlist.length; i++) {
-            rewriteMeasure(src, dst, mlist[i], keepLyrics, res);
+        for (var i = 0; i < samePlaces.length; i++) {
+            changePitches(src, dst, samePlaces[i], res);
+        }
+        for (var mi in rewrite) {
+            rewriteMeasure(src, dst, Number(mi), lostLyric, res);
         }
     } catch (e) {
         curScore.endCmd(true);
@@ -1194,16 +1461,78 @@ function writeVoiceMeasures(src, dst, mlist, keepLyrics, res) {
     return true;
 }
 
-function rewriteMeasure(src, dst, mi, keepLyrics, res) {
-    var m = measures[mi];
-    var srcItems = itemsInRange(src.staff, src.voice, m.start, m.end);
-    for (var i = 0; i < srcItems.length; i++) {
-        var tp = srcItems[i].el.tuplet;
-        if (tp && tp.tuplet) {
-            res.skipped.push(who(res) + "m. " + (mi + 1) + " (a tuplet inside a tuplet)");
-            return;
+function chordsInMeasure(at, mi) {
+    var items = itemsInRange(at.staff, at.voice, measures[mi].start, measures[mi].end);
+    return items.filter(function (it) { return it.el.type === Element.CHORD; });
+}
+
+// True if both have chords on the same beats, with the same written lengths,
+// tuplets and number of notes.
+function sameRhythm(a, b, mi) {
+    var x = chordsInMeasure(a, mi), y = chordsInMeasure(b, mi);
+    if (x.length !== y.length) {
+        return false;
+    }
+    for (var i = 0; i < x.length; i++) {
+        var p = x[i].el, q = y[i].el;
+        if (x[i].tick !== y[i].tick || p.actualDuration.ticks !== q.actualDuration.ticks
+                || p.duration.numerator !== q.duration.numerator || p.duration.denominator !== q.duration.denominator
+                || p.notes.length !== q.notes.length || !p.tuplet !== !q.tuplet
+                || (p.tuplet && (p.tuplet.actualNotes !== q.tuplet.actualNotes
+                                 || p.tuplet.fraction.ticks !== q.tuplet.fraction.ticks))) {
+            return false;
         }
     }
+    return true;
+}
+
+function changePitches(src, dst, mi, res) {
+    var from = chordsInMeasure(src, mi), to = chordsInMeasure(dst, mi);
+    for (var i = 0; i < from.length; i++) {
+        var want = sortedNotes(from[i].el), have = sortedNotes(to[i].el);
+        for (var n = 0; n < want.length; n++) {
+            if (have[n].pitch !== want[n].pitch) {
+                have[n].pitch = want[n].pitch;
+                have[n].tpc1 = want[n].tpc1;
+                have[n].tpc2 = want[n].tpc2;
+            }
+        }
+    }
+    res.rewritten++;
+}
+
+// True if rewriting this measure would lose something the plugin can't put
+// back: grace notes, special noteheads, fingerings, lyric lines and so on.
+function hasOtherMarkings(at, mi) {
+    var chords = chordsInMeasure(at, mi);
+    for (var i = 0; i < chords.length; i++) {
+        var c = chords[i].el;
+        if ((c.graceNotes && c.graceNotes.length > 0) || c.arpeggio || c.tremoloSingleChord || c.tremoloTwoChord) {
+            return true;
+        }
+        for (var n = 0; n < c.notes.length; n++) {
+            var note = c.notes[n];
+            if (note.headGroup || note.small || note.visible === false || count(note.elements) > 0
+                    || count(note.spannerForward) > 0 || count(note.spannerBack) > 0) {
+                return true;
+            }
+        }
+        var lyrics = lyricList(c);
+        for (var l = 0; l < lyrics.length; l++) {
+            if (lyrics[l].lyricTicks && lyrics[l].lyricTicks.ticks > 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+function count(list) {
+    return list ? list.length : 0;
+}
+
+function rewriteMeasure(src, dst, mi, lostLyric, res) {
+    var m = measures[mi];
+    var srcItems = itemsInRange(src.staff, src.voice, m.start, m.end);
 
     // Remember what dst had: lyrics, markings, and where it had notes/rests.
     var old = itemsInRange(dst.staff, dst.voice, m.start, m.end);
@@ -1214,12 +1543,10 @@ function rewriteMeasure(src, dst, mi, keepLyrics, res) {
         if (e.type !== Element.CHORD) {
             continue;
         }
-        if (keepLyrics) {
-            var ls = lyricList(e);
-            for (var j = 0; j < ls.length; j++) {
-                (lyr[old[k].tick] = lyr[old[k].tick] || []).push({
-                    text: ls[j].text, syl: ls[j].syllabic, verse: ls[j].verse, placement: ls[j].placement });
-            }
+        var ls = lyricList(e);
+        for (var j = 0; j < ls.length; j++) {
+            (lyr[old[k].tick] = lyr[old[k].tick] || []).push({
+                text: ls[j].text, syl: ls[j].syllabic, verse: ls[j].verse, placement: ls[j].placement });
         }
         var artList = e.articulations;
         for (var a = 0; artList && a < artList.length; a++) {
@@ -1338,8 +1665,16 @@ function rewriteMeasure(src, dst, mi, keepLyrics, res) {
     for (var lt in lyr) {
         if (!placed[lt]) {
             for (var u = 0; u < lyr[lt].length; u++) {
+                if (!lostLyric(Number(lt), lyr[lt][u])) {
+                    continue;
+                }
                 res.lyricsDropped.push("\"" + lyr[lt][u].text + "\" at " + who(res) + where(parseInt(lt)));
             }
+        }
+    }
+    for (var at in arts) {
+        if (!placed[at]) {
+            res.artsDropped.push(who(res) + where(Number(at)));
         }
     }
     if (dst.voice > 0) {
@@ -1488,7 +1823,7 @@ function fixSlurs(src, dst, inSet, res) {
 }
 
 function newResult() {
-    return { role: "", rewritten: 0, skipped: [], lyricsKept: 0, lyricsDropped: [], tiesAdded: 0, tiesRemoved: 0,
+    return { role: "", rewritten: 0, skipped: [], lyricsKept: 0, lyricsDropped: [], artsDropped: [], tiesAdded: 0, tiesRemoved: 0,
              tieFail: [], slursAdded: 0, slurFail: [] };
 }
 function who(res) {
@@ -1504,6 +1839,9 @@ function reportWriteResult(res) {
     for (var i = 0; i < res.lyricsDropped.length; i++) {
         log("WARN  The lyric " + res.lyricsDropped[i] + " lost its note. Re-add it by hand.");
     }
+    for (var a = 0; a < res.artsDropped.length; a++) {
+        log("WARN  The articulation at " + res.artsDropped[a] + " lost its note. Re-add it by hand.");
+    }
     for (var j = 0; j < res.skipped.length; j++) {
         log("WARN  Skipped " + res.skipped[j] + ". Update that measure by hand.");
     }
@@ -1515,13 +1853,14 @@ function reportWriteResult(res) {
     }
 }
 
-// Bring the CantAI lyrics in line with the plan (computed from the
-// original staves), without undoing your hand edits:
-//  - in measures whose notes were just rewritten: use the plan
-//  - elsewhere: a lyric still equal to what the plugin last wrote gets
-//    refreshed; one you changed by hand is left alone
-function syncCantaiLyrics(staves, plan, forced, record) {
-    var st = { added: 0, changed: 0, removed: 0, kept: [], blocked: [], noRecord: 0 };
+// Bring the CantAI lyrics in line with the plan (computed from the original
+// staves), without undoing your hand edits: a lyric still equal to what the
+// plugin last wrote gets refreshed, and one you changed by hand is left alone.
+// rewritten[role] = {measure: true} for measures whose notes were just copied.
+function syncCantaiLyrics(staves, plan, rewritten, record, mode) {
+    var st = { added: 0, changed: 0, removed: 0, kept: [], blocked: [], undone: [], noRecord: 0 };
+    var confirmed = record.confirm && record.confirm.mode === mode && Date.now() < record.confirm.until
+                    ? record.confirm.lyrics || [] : [];
     curScore.startCmd("CantAI: update lyrics");
     try {
         for (var r = 0; r < 4; r++) {
@@ -1532,7 +1871,6 @@ function syncCantaiLyrics(staves, plan, forced, record) {
                     want[p.tick] = p.lyric ? { text: p.lyric.text, syl: p.lyric.syl || 0 } : null;
                 }
             }
-            var base = record ? record[r] : null;
             var c = curScore.newCursor();
             c.track = staves[r] * 4;
             c.rewind(0);
@@ -1542,18 +1880,27 @@ function syncCantaiLyrics(staves, plan, forced, record) {
                 if (e && e.type === Element.CHORD && (t in want)) {
                     var target = want[t];
                     var now = firstLyric(e);
-                    var was = (base && base[t]) ? { text: base[t][0], syl: base[t][1] } : null;
-                    var what = decideLyric(now, target, was, !!forced[r][measureIndexOf(t)], !!record);
+                    var was = recordedLyric(record, r, t);
+                    var what = decideLyric(now, target, was, record.oldLyrics[r][t], !!record.lyrics,
+                                           !!rewritten[r][measureIndexOf(t)]);
+                    var texts = "\"" + (now ? now.text : "") + "\" (original: \"" + (target ? target.text : "") + "\")";
+                    var item = roles[r] + " " + where(t) + ": " + texts;
+                    if (confirmed.indexOf(item) >= 0 && what !== "same") {
+                        what = "apply";
+                    }
                     if (what === "apply") {
+                        rememberLyric(record, r, t, now);
                         setChordLyric(c, e, target, st);
                     } else if (what === "keep") {
                         st.kept.push(roles[r] + " " + where(t) + " \"" + (now ? now.text : "") + "\"");
                         // The original's lyric changed since last time, but your
                         // CantAI edit stayed: worth pointing out once.
                         if (!sameLyric(target, was)) {
-                            st.blocked.push(roles[r] + " " + where(t) + ": \"" + (now ? now.text : "")
-                                            + "\" (original: \"" + (target ? target.text : "") + "\")");
+                            st.blocked.push(item);
                         }
+                    } else if (what === "undone") {
+                        st.undone.push(item);
+                        delete record.oldLyrics[r][t];     // ask once, then treat it as a hand edit
                     } else if (what === "noRecord") {
                         st.noRecord++;
                     }
@@ -1567,24 +1914,40 @@ function syncCantaiLyrics(staves, plan, forced, record) {
         return null;
     }
     curScore.endCmd();
-    saveSyncRecord(plan);
+    record.lyrics = plannedLyrics(plan);
     return st;
 }
 
-// now: lyric on the CantAI chord; target: what the plan says; was: what
-// the plugin wrote last time (sync record). Returns "same", "apply",
-// "keep" (a hand edit) or "noRecord".
-function decideLyric(now, target, was, forced, hasRecord) {
+function recordedLyric(record, role, tick) {
+    var saved = record.lyrics ? record.lyrics[role][tick] : null;
+    return saved ? { text: saved[0], syl: saved[1] } : null;
+}
+function rememberLyric(record, role, tick, lyric) {
+    var old = record.oldLyrics[role][tick] || [];
+    record.oldLyrics[role][tick] = old.concat([lyric ? [String(lyric.text), lyric.syl || 0] : null]).slice(-5);
+}
+
+// now: lyric on the CantAI chord; target: what the plan says; was: what the
+// plugin wrote last time; old: what earlier runs replaced; isNew: the notes
+// were just copied. Returns "same", "apply", "keep" (a hand edit), "undone"
+// (back to a lyric an earlier run replaced) or "noRecord".
+function decideLyric(now, target, was, old, hasRecord, isNew) {
     if (sameLyric(now, target)) {
         return "same";
     }
-    if (forced) {
+    if (!hasRecord) {
+        return isNew && !now ? "apply" : "noRecord";
+    }
+    if (sameLyric(now, was)) {
         return "apply";
     }
-    if (!hasRecord) {
-        return "noRecord";
+    for (var i = 0; old && i < old.length; i++) {
+        // Notes you just retyped have no lyric yet either; that isn't an undo.
+        if ((now || !isNew) && sameLyric(now, old[i] ? { text: old[i][0], syl: old[i][1] } : null)) {
+            return "undone";
+        }
     }
-    return sameLyric(now, was) ? "apply" : "keep";
+    return "keep";
 }
 
 function setChordLyric(cursor, chord, target, st) {
@@ -1654,6 +2017,11 @@ function reportLyricSync(st) {
         addAttention("Kept your CantAI lyric edit, though the original's lyric changed too:\n    " + b.join("\n    ")
                      + (st.blocked.length > b.length ? "\n    and " + (st.blocked.length - b.length) + " more" : ""));
     }
+    if (st.undone.length > 0) {
+        var u = st.undone.slice(0, 4);
+        addAttention("It looks like an earlier update was undone, so I left these CantAI lyrics alone:\n    " + u.join("\n    ")
+                     + (st.undone.length > u.length ? "\n    and " + (st.undone.length - u.length) + " more" : ""));
+    }
     if (st.noRecord > 0) {
         report = report + "WARN  " + st.noRecord + " CantAI lyric(s) differ from the original, but this score "
             + "has no sync record yet, so they were left alone. A sync record has been saved now.\n";
@@ -1665,19 +2033,59 @@ function lyricChanges(st) {
     return st ? st.added + st.changed + st.removed : 0;
 }
 
-function checkAllMatch(pairs) {
-    var all = true;
-    for (var r = 0; r < 4; r++) {
-        var diff = changedMeasures(pairs[r].a, pairs[r].b);
-        all = check(diff.length === 0, pairs[r].label,
-                   diff.length === 0 ? "all " + measures.length + " measures" : "still different: " + measureList(diff),
-                   pairs[r].differs + " in " + measureList(diff) + ".") && all;
-    }
-    return all;
+// A measure that can't be copied note for note.
+function hasNestedTuplet(at, mi) {
+    var items = itemsInRange(at.staff, at.voice, measures[mi].start, measures[mi].end);
+    return items.some(function (it) { return !!it.el.tuplet && !!it.el.tuplet.tuplet; });
 }
 
-function runUpdateCantai() {
-    log("== Sync original -> CantAI staves ==");
+// The two sides of one part. side: "original" or "cantai".
+function partOn(side, role, staves) {
+    return side === "cantai" ? { staff: staves[role], voice: 0 } : { staff: srcStaff[role], voice: srcVoice[role] };
+}
+
+// Which measures of a part to copy, leave alone, skip or ask about.
+function planPart(role, from, to, fromSide, record) {
+    var toSide = fromSide === "cantai" ? "original" : "cantai";
+    var a = measureStates(from), b = measureStates(to);
+    var out = { copy: [], leave: [], nested: [], ask: [], before: b };
+    for (var i = 0; i < measures.length; i++) {
+        if (a[i].full === b[i].full) {
+            continue;
+        }
+        var what = decideMeasure(a[i], b[i], record.notes ? record.notes[role][i] : null,
+                                 record.replaced[fromSide][role][i], record.replaced[toSide][role][i]);
+        if (what === "empty" && toSide === "cantai") {
+            what = "copy";
+        }
+        if (what === "leave") {
+            out.leave.push(i);
+            continue;
+        }
+        if (!sameRhythm(from, to, i)) {
+            if (hasNestedTuplet(from, i)) {
+                out.nested.push(i);
+                continue;
+            }
+            if (what === "copy" && toSide === "original" && hasOtherMarkings(to, i)) {
+                what = "markings";
+            }
+        }
+        if (what === "copy") {
+            out.copy.push(i);
+        } else {
+            out.ask.push({ role: role, measure: i, reason: what, state: a[i].full + b[i].full });
+        }
+    }
+    return out;
+}
+
+// mode "toCantai" copies the original's changes to the CantAI staves, and
+// "toOriginal" copies the other way.
+function runUpdate(mode) {
+    var fromSide = mode === "toCantai" ? "original" : "cantai";
+    var toSide = mode === "toCantai" ? "cantai" : "original";
+    log(mode === "toCantai" ? "== Sync original -> CantAI staves ==" : "== Sync CantAI staves -> original ==");
     if (!requireApi()) {
         return;
     }
@@ -1686,104 +2094,171 @@ function runUpdateCantai() {
         log("FAIL  No CantAI staves in this score. Run Build staves (Plugins > CantAI) first.");
         return;
     }
-    var res = newResult();
-    var forced = [];
-    var pairs = [];
-    var changes = [];
-    for (var r = 0; r < 4; r++) {
-        var src = { staff: srcStaff[r], voice: srcVoice[r] };
-        var dst = { staff: staves[r], voice: 0 };
-        var ch = changedMeasures(src, dst);
-        changes.push(ch);
-        log(roles[r] + ": " + (ch.length === 0 ? "no note changes" : "notes changed in " + measureList(ch)));
-        res.role = "CantAI " + roles[r];
-        if (!writeVoiceMeasures(src, dst, ch, false, res)) {
+    var record = loadSyncRecord();
+    var wrongStaves = sourceStaffProblem(staves, record);
+    if (wrongStaves) {
+        log("FAIL  " + wrongStaves + " Nothing was changed. Put the original back on the top two staves, or run Build staves again.");
+        return;
+    }
+    for (var v = 0; v < 4; v++) {
+        if (chordCount(staves[v], 1) > 0) {
+            log("FAIL  CantAI " + roles[v] + " has notes in voice 2, so its build may have been partly undone. "
+                + "Nothing was changed. Run Build staves again.");
             return;
         }
-        var set = {};
-        for (var i = 0; i < ch.length; i++) {
-            set[ch[i]] = true;
+    }
+
+    var plans = [], asks = [];
+    for (var r = 0; r < 4; r++) {
+        plans.push(planPart(r, partOn(fromSide, r, staves), partOn(toSide, r, staves), fromSide, record));
+        asks = asks.concat(plans[r].ask);
+    }
+    if (asks.length > 0 && isConfirmed(record, mode, JSON.stringify(asks))) {
+        log("INFO  Second run: going ahead with the measures the last run asked about.");
+        for (var c = 0; c < asks.length; c++) {
+            plans[asks[c].role].copy.push(asks[c].measure);
         }
-        forced.push(set);
-        pairs.push({ a: src, b: dst, label: "CantAI " + roles[r] + " matches staff " + (src.staff + 1)
-                     + " voice " + (src.voice + 1),
-                     differs: "CantAI " + roles[r] + " still differs from the original" });
+        for (var o = 0; o < 4; o++) {
+            plans[o].copy.sort(function (x, y) { return x - y; });
+        }
+        asks = [];
+    }
+
+    var res = newResult();
+    var changes = [], rewritten = [];
+    for (var w = 0; w < 4; w++) {
+        var copy = plans[w].copy;
+        changes.push(copy);
+        rewritten.push({});
+        for (var i = 0; i < copy.length; i++) {
+            rewritten[w][copy[i]] = true;
+        }
+        log(roles[w] + ": " + (copy.length === 0 ? "no notes to copy" : "copying notes in " + measureList(copy)));
+        res.role = (toSide === "cantai" ? "CantAI " : "") + roles[w];
+        for (var n = 0; n < plans[w].nested.length; n++) {
+            res.skipped.push(who(res) + "m. " + (plans[w].nested[n] + 1) + " (a tuplet inside a tuplet)");
+        }
+        if (!writeVoiceMeasures(partOn(fromSide, w, staves), partOn(toSide, w, staves), copy,
+                                lostLyricTest(toSide, record, w), res)) {
+            return;
+        }
     }
     reportWriteResult(res);
-    checkAllMatch(pairs);
+    reportAsks(asks);
+    reportLeft(plans, mode);
+    recordNotes(record, staves, plans, asks, toSide);
 
+    // New notes on the CantAI staves may need lyrics too, so both updates
+    // refresh them.
     var plan = computePlan(originalSources());
-    var st = syncCantaiLyrics(staves, plan, forced, loadSyncRecord());
+    var st = syncCantaiLyrics(staves, plan, rewritten, record, mode);
     reportLyricSync(st);
 
-    var sent = changeSentences(changes);
-    var nl = lyricChanges(st);
-    headline = sent.length > 0 ? "CantAI staves updated" : (nl > 0 ? "CantAI lyrics updated" : "Already in sync");
-    for (var k = 0; k < sent.length; k++) {
-        addNote(sent[k]);
+    var askedLyrics = st ? st.undone : [];
+    record.confirm = null;
+    if (asks.length > 0 || askedLyrics.length > 0) {
+        askToConfirm(record, mode, asksNow(asks, fromSide, toSide, staves));
+        record.confirm.lyrics = askedLyrics;
     }
-    if (nl > 0) {
-        addNote("Updated " + nl + " CantAI lyric" + (nl === 1 ? "" : "s") + ".");
-    }
-    if (sent.length === 0 && nl === 0) {
-        addNote("The CantAI staves already match the original.");
+    saveSyncRecord(record);
+
+    var left = asks.length > 0 || askedLyrics.length > 0 || res.skipped.length > 0
+               || plans.some(function (p) { return p.leave.length > 0; });
+    summarizeUpdate(mode, changeSentences(changes), lyricChanges(st), left);
+    if (record.confirm) {
+        addNote("To replace what I left alone, run " + title + " again within " + confirmMinutes + " minutes.");
     }
     reportSilents(plan);
 }
 
-function runUpdateOriginal() {
-    log("== Sync CantAI staves -> original ==");
-    if (!requireApi()) {
-        return;
-    }
-    var staves = findCantai();
-    if (!staves) {
-        log("FAIL  No CantAI staves in this score. Run Build staves (Plugins > CantAI) first.");
-        return;
-    }
-    var res = newResult();
-    var pairs = [];
-    var none = [];
-    var changes = [];
+// Lyrics on the original always matter. On a CantAI staff only your own do;
+// the plugin writes the others again.
+function lostLyricTest(toSide, record, role) {
+    return function (tick, lyric) {
+        return toSide === "original" || (!!record.lyrics && !sameLyric(lyric, recordedLyric(record, role, tick)));
+    };
+}
+
+// The asks as the score stands after this run, which is how the next run
+// finds it.
+function asksNow(asks, fromSide, toSide, staves) {
+    var states = [];
+    return JSON.stringify(asks.map(function (ask) {
+        var r = ask.role;
+        states[r] = states[r] || [measureStates(partOn(fromSide, r, staves)), measureStates(partOn(toSide, r, staves))];
+        return { role: r, measure: ask.measure, reason: ask.reason,
+                 state: states[r][0][ask.measure].full + states[r][1][ask.measure].full };
+    }));
+}
+
+function reportLeft(plans, mode) {
+    var items = [];
     for (var r = 0; r < 4; r++) {
-        var src = { staff: staves[r], voice: 0 };
-        var dst = { staff: srcStaff[r], voice: srcVoice[r] };
-        var ch = changedMeasures(src, dst);
-        changes.push(ch);
-        log(roles[r] + ": " + (ch.length === 0 ? "no note changes" : "notes changed in " + measureList(ch)
-            + " (writing to staff " + (dst.staff + 1) + " voice " + (dst.voice + 1) + ")"));
-        res.role = roles[r];
-        if (!writeVoiceMeasures(src, dst, ch, true, res)) {
-            return;
+        for (var i = 0; i < plans[r].leave.length; i++) {
+            items.push({ role: r, measure: plans[r].leave[i] });
         }
-        none.push({});
-        pairs.push({ a: src, b: dst, label: "Staff " + (dst.staff + 1) + " voice " + (dst.voice + 1)
-                     + " matches CantAI " + roles[r],
-                     differs: roles[r] + " (staff " + (dst.staff + 1) + " voice " + (dst.voice + 1)
-                              + ") still differs from CantAI " + roles[r] });
     }
-    reportWriteResult(res);
-    checkAllMatch(pairs);
+    if (items.length > 0) {
+        log("WARN  " + (mode === "toCantai" ? "Changed only on the CantAI staves: " : "Changed only in the original: ")
+            + placesText(items) + ". This update leaves those as they are; the other update copies them.");
+    }
+}
 
-    // New notes on the CantAI staves may need lyrics now; refresh them
-    // the same careful way (your hand-edited CantAI lyrics stay).
-    var plan = computePlan(originalSources());
-    var st = syncCantaiLyrics(staves, plan, none, loadSyncRecord());
-    reportLyricSync(st);
+// Checks the copied measures, and notes what both sides hold now.
+function recordNotes(record, staves, plans, asks, toSide) {
+    var notes = [];
+    for (var r = 0; r < 4; r++) {
+        var a = measureStates(partOn("original", r, staves)), b = measureStates(partOn("cantai", r, staves));
+        var row = [], wrong = [], untouched = {};
+        plans[r].leave.concat(plans[r].nested).forEach(function (i) { untouched[i] = true; });
+        asks.forEach(function (ask) { untouched[ask.measure] = untouched[ask.measure] || ask.role === r; });
+        for (var i = 0; i < measures.length; i++) {
+            var same = a[i].full === b[i].full;
+            var last = record.notes ? record.notes[r][i] : null;
+            var target = toSide === "cantai" ? b[i] : a[i];
+            if (same) {
+                last = [a[i].full, a[i].bare];
+            } else if (last && plans[r].before[i].full === last[0]) {
+                // Copying the next measure can drop a tie or slur from this
+                // one. That isn't a change of yours.
+                last = [target.full, target.bare];
+            }
+            row.push(last);
+            if (plans[r].copy.indexOf(i) >= 0) {
+                var old = record.replaced[toSide][r];
+                old[i] = (old[i] || []).concat([plans[r].before[i].full]).slice(-5);
+            }
+            if (!same && !untouched[i]) {
+                wrong.push(i);
+            }
+        }
+        notes.push(row);
+        check(wrong.length === 0, roles[r] + " matches everywhere else",
+              wrong.length === 0 ? "copied " + plans[r].copy.length + " measures" : "still different: " + measureList(wrong),
+              "CantAI " + roles[r] + " still differs from the original in " + measureList(wrong) + ".");
+    }
+    record.notes = notes;
+    record.layout = measureLayout();
+    record.source = sourceParts();
+}
 
-    var sent = changeSentences(changes);
-    var nl = lyricChanges(st);
-    headline = sent.length > 0 ? "Original updated" : "Already in sync";
-    for (var k = 0; k < sent.length; k++) {
-        addNote(sent[k]);
+function summarizeUpdate(mode, sentences, lyricCount, left) {
+    if (sentences.length > 0) {
+        headline = mode === "toCantai" ? "CantAI staves updated" : "Original updated";
+    } else if (lyricCount > 0) {
+        headline = "CantAI lyrics updated";
+    } else {
+        headline = left ? "Nothing copied" : "Already in sync";
     }
-    if (sent.length === 0) {
-        addNote("The original already matches the CantAI staves.");
+    for (var k = 0; k < sentences.length; k++) {
+        addNote(sentences[k]);
     }
-    if (nl > 0) {
-        addNote("Updated " + nl + " CantAI lyric" + (nl === 1 ? "" : "s") + " to fit.");
+    if (lyricCount > 0) {
+        addNote("Updated " + lyricCount + " CantAI lyric" + (lyricCount === 1 ? "" : "s") + ".");
     }
-    reportSilents(plan);
+    if (sentences.length === 0 && lyricCount === 0 && !left) {
+        addNote("The CantAI staves and the original already match.");
+    }
 }
 
 function summaryText() {
@@ -1857,10 +2332,8 @@ function run(mode) {
         buildMeasures();
         if (mode === "build") {
             runBuild();
-        } else if (mode === "toCantai") {
-            runUpdateCantai();
-        } else if (mode === "toOriginal") {
-            runUpdateOriginal();
+        } else {
+            runUpdate(mode);
         }
     } catch (e) {
         log("ERROR  Unexpected error: " + e + (e.lineNumber ? " (line " + e.lineNumber + ")" : ""));

@@ -267,6 +267,7 @@ function wrapItem(c) {
     }
     g("notes", () => o().notes.map((n) => wrapNote(o(), n)));
     g("lyrics", () => o().lyrics.map((l) => wrapLyric(o(), l)));
+    g("graceNotes", () => new Array(o().grace));
     g("articulations", function () {
         return o().arts.map(function (a) {
             return {
@@ -322,12 +323,12 @@ function wrapTuplet(t) {
     };
 }
 function wrapNote(c, n) {
-    var w = { _note: n.id, type: Element.NOTE, track: c.track, staffIdx: Math.floor(c.track / 4), pitch: n.pitch };
+    var w = { _note: n.id, type: Element.NOTE, track: c.track, staffIdx: Math.floor(c.track / 4) };
     function o() {
         var k = itemById(c.id) || c;
         return k.notes.filter((m) => m.id === n.id)[0] || n;
     }
-    ["tpc1", "tpc2"].forEach(function (p) {
+    ["pitch", "tpc1", "tpc2"].forEach(function (p) {
         Object.defineProperty(w, p, {
             get: () => o()[p],
             set: (v) => {
@@ -335,6 +336,8 @@ function wrapNote(c, n) {
             }
         });
     });
+    // extra stands for a fingering, symbol or other mark on the note.
+    Object.defineProperty(w, "elements", { get: () => (o().extra ? [o().extra] : []) });
     Object.defineProperty(w, "tieForward", {
         get: function () {
             return o().tie ? { type: Element.TIE, _from: n.id, _cr: c.id } : null;
@@ -343,7 +346,7 @@ function wrapNote(c, n) {
     Object.defineProperty(w, "tieBack", {
         get: function () {
             var p = itemBefore(itemById(c.id) || c);
-            return p && p.tick + p.len === c.tick && p.notes.some((m) => m.tie && m.pitch === n.pitch)
+            return p && p.tick + p.len === c.tick && p.notes.some((m) => m.tie && m.pitch === o().pitch)
                 ? { type: Element.TIE }
                 : null;
         }
@@ -356,7 +359,12 @@ function wrapLyric(c, l) {
     function o() {
         return (itemById(c.id) || c).lyrics.filter((m) => m.id === l.id)[0] || l;
     }
-    ["text", "syllabic", "verse", "placement", "lyricTicks"].forEach(function (p) {
+    Object.defineProperty(w, "lyricTicks", {
+        get: function () {
+            return { ticks: o().lyricTicks };
+        }
+    });
+    ["text", "syllabic", "verse", "placement"].forEach(function (p) {
         Object.defineProperty(w, p, {
             get: () => o()[p],
             set: (v) => {
