@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import MuseScore 3.0
+import "tempo.js" as Tempo
 
 // Select a range of measures, tap every beat (plus the downbeat right after
 // the selection), and the plugin writes hidden tempo markings so playback
@@ -46,14 +47,57 @@ MuseScore {
         return null;
     }
 
-    // Tempo (quarter notes per second) in effect at tick, from the score as it is now.
+    // Tempo (quarter notes per second) in effect at tick, from the score as it
+    // is now and leaving out rit. and accel. lines.
     function tempoAt(tick) {
         var tempo = 2.0; // MuseScore default, 120 bpm
         for (var s = curScore.firstMeasure.firstSegment; s && s.tick <= tick; s = s.next) {
             var t = tempoTextIn(s);
-            if (t) tempo = t.tempo;
+            if (t) tempo = Tempo.takesEarlierTempo(t) ? playbackTempo(s, tempo) : t.tempo;
         }
         return tempo;
+    }
+
+    // The tempo MuseScore plays at a segment, without the slowing of a fermata.
+    function playbackTempo(seg, otherwise) {
+        var track = crTrackAt(seg);
+        if (track < 0) return otherwise;
+        var c = curScore.newCursor();
+        c.track = track;
+        c.rewindToTick(seg.tick);
+        var slowing = 1;
+        fermatasIn(seg).forEach(function (f) { slowing = Math.max(slowing, f.timeStretch); });
+        return c.tempo * slowing;
+    }
+
+    function fermatasIn(seg) {
+        var out = [];
+        var a = seg.annotations;
+        for (var i = 0; a && i < a.length; i++)
+            if (a[i].type === Element.FERMATA && a[i].play) out.push(a[i]);
+        return out;
+    }
+
+    function fermatasInPassage() {
+        var out = [];
+        for (var s = startSeg; s && s.tick < endTick; s = s.next) out = out.concat(fermatasIn(s));
+        return out;
+    }
+
+    // "Tempo I" marks after the passage that would change because the score's
+    // first tempo mark is about to be one of the taps.
+    function laterFirstTempoMarks() {
+        var out = [];
+        for (var s = curScore.firstMeasure.firstSegment; s; s = s.next) {
+            var t = tempoTextIn(s);
+            if (t && s.tick < startTick) return [];
+            if (t && s.tick > endTick && Tempo.takesFirstTempo(t)) out.push({ seg: s, tempo: playbackTempo(s, t.tempo) });
+        }
+        return out;
+    }
+
+    function linesInPassage() {
+        return Tempo.playingLines(curScore.spanners || [], Element.GRADUAL_TEMPO_CHANGE, startTick, endTick);
     }
 
     // Beat length in ticks for a measure. choice: 0 auto, 1 quarter, 2 eighth, 3 dotted quarter, 4 half
@@ -116,10 +160,19 @@ MuseScore {
         for (var k = 0; k < list.length; k++) list[k].label = list[k].label.replace("~BARS~", bar);
         list.push({ tick: endTick, label: atScoreEnd ? "end of the last bar" : "downbeat right after the selection" });
 
+        if (linesInPassage().across.length > 0) {
+            beats = [];
+            info = "A rit. or accel. line runs past this selection. Select all the measures it covers, or turn off its playback, then run Tap Rubato again.";
+            nextText = "";
+            return;
+        }
+
         beats = list;
         ready = true;
         info = bar + " bar" + (bar === 1 ? "" : "s") + ", " + (list.length - 1) + " beats. Tap " + list.length +
                " times: every beat, then the downbeat right after the selection.";
+        if (linesInPassage().inside.length + fermatasInPassage().length > 0)
+            info += " Apply turns off playback of the rit. and accel. lines and fermatas here, because your taps set the timing.";
         updateNext();
         pad.forceActiveFocus();
     }
@@ -198,14 +251,22 @@ MuseScore {
         if (segs.length === 0) return;
 
         // Read the tempo the score had after the passage before changing anything.
+        var lines = linesInPassage().inside;
         var endTempo = tempoAt(endTick);
+        if (endSeg && lines.length === 0) endTempo = playbackTempo(endSeg, endTempo);
         var endHadTempo = endSeg ? (tempoTextIn(endSeg) !== null) : true;
 
         var points = [];
         for (var p = 0; p < segs.length; p++) points.push(segs[p].tick);
         points.push(endTick);
 
+        var endMark = endSeg ? tempoTextIn(endSeg) : null;
+        var later = laterFirstTempoMarks();
+
         curScore.startCmd();
+
+        // These would play on top of the taps. They stay in the score.
+        lines.concat(fermatasInPassage()).forEach(function (mark) { mark.play = false; });
 
         // Clear hidden tempo markings already in the range (earlier runs, TempoChanges, etc.).
         for (var i = 0; i < segs.length; i++) {
@@ -226,7 +287,8 @@ MuseScore {
         }
 
         // Put the original tempo back after the passage.
-        if (endSeg && !endHadTempo) writeTempo(endSeg, endTempo);
+        if (endSeg && (!endHadTempo || Tempo.takesEarlierTempo(endMark))) writeTempo(endSeg, endTempo);
+        later.forEach(function (mark) { writeTempo(mark.seg, mark.tempo); });
 
         curScore.endCmd();
         quit();
