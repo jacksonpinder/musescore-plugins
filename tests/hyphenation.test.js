@@ -35,3 +35,15 @@ test("leaves extra syllables and unknown words alone", () => {
     assert.equal(check("fi-re-fly"), "extra");
     assert.equal(check("shoo-be-doo-wah"), "unknown");
 });
+
+test("a fix keeps formatting that covers the whole syllable", () => {
+    assert.equal(hyphenation.replaceText("fi", "fin"), "fin");
+    assert.equal(hyphenation.replaceText("<b><i>fi</i></b>", "fin"), "<b><i>fin</i></b>");
+    assert.equal(hyphenation.replaceText('<font size="12"/>fi', "fin"), '<font size="12"/>fin');
+    assert.equal(hyphenation.replaceText("R&amp;", "B&"), "B&amp;");
+});
+
+test("a syllable formatted only in part is refused, never left with a stray tag", () => {
+    for (const raw of ["h<b>a</b>", "<b>h</b>a", "h<i>a</i>p", "<b>h</b><i>a</i>", "<b>ha", "ha</b>"])
+        assert.equal(hyphenation.replaceText(raw, "hap"), null, raw);
+});

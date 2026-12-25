@@ -234,3 +234,24 @@ function hyphenate(word, breaks) {
     }
     return out + word.slice(last);
 }
+
+// Puts new text into a lyric's rich text ("<b>fi</b>"), keeping formatting
+// that covers all of it. Returns null when only part of it is formatted: the
+// new letters can't be matched to the old ones, and a tag left without its
+// partner would damage the saved score.
+function replaceText(raw, text) {
+    var open = raw.match(/^(?:<[^>\/][^>]*>)*/)[0];
+    var rest = raw.slice(open.length);
+    var close = rest.match(/(?:<\/[^>]+>)*$/)[0];
+    if (/[<>]/.test(rest.slice(0, rest.length - close.length)))
+        return null;
+    var opened = (open.match(/<[^>]*[^>\/]>/g) || []).map(function(tag) { return tag.match(/^<(\w+)/)[1]; });
+    var closed = (close.match(/\w+/g) || []).reverse();
+    if (opened.join() !== closed.join())
+        return null;
+    return open + escapeXml(text) + close;
+}
+
+function escapeXml(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}

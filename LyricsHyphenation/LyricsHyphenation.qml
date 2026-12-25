@@ -174,10 +174,6 @@ MuseScore {
         return String(ly.text).replace(/<[^>]*>/g, "");
     }
 
-    function escapeXml(s) {
-        return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    }
-
     function continuesWord(syllabic) {
         return syllabic === sylBegin || syllabic === sylMiddle;
     }
@@ -372,17 +368,17 @@ MuseScore {
     }
 
     // Rewrites the word's syllables from "fin-ish"-style text, keeping its
-    // punctuation and any formatting around each syllable. Call inside
-    // startCmd/endCmd. Returns false if the text doesn't have one piece per
-    // syllable.
+    // punctuation and formatting. Call inside startCmd/endCmd. Returns "" or
+    // why it can't be done, in which case nothing is changed.
     function applyFix(p, hyphenated) {
         var pieces = hyphenated.split("-");
-        if (pieces.length !== p.last - p.first + 1)
-            return false;
-        for (var i = 0; i < pieces.length; ++i) {
-            if (pieces[i] === "" || /\s/.test(pieces[i]))
-                return false;
+        var onePerNote = pieces.length === p.last - p.first + 1
+            && pieces.every(function(piece) { return piece !== "" && !/\s/.test(piece); });
+        if (!onePerNote) {
+            return qsTr("\"Change to\" needs one piece per note: %1 pieces split by \"-\", like %2.")
+                .arg(p.last - p.first + 1).arg(p.suggestion);
         }
+        var changes = [];
         for (var k = p.first; k <= p.last; ++k) {
             var syl = p.line.syls[k];
             var text = pieces[k - p.first];
@@ -392,12 +388,14 @@ MuseScore {
                 text += p.trail;
             if (text === syl.text)
                 continue;
-            var raw = String(syl.el.text);
-            var open = raw.match(/^(?:<[^>]+>)*/)[0];
-            var close = raw.slice(open.length).match(/(?:<\/[^>]+>)*$/)[0];
-            syl.el.text = open + escapeXml(text) + close;
+            var rich = Hyph.replaceText(String(syl.el.text), text);
+            if (rich === null)
+                return qsTr("Only part of \"%1\" is bold, italic or otherwise formatted. Fix this word by hand.").arg(syl.text);
+            changes.push({ el: syl.el, text: rich });
         }
-        return true;
+        for (var c = 0; c < changes.length; ++c)
+            changes[c].el.text = changes[c].text;
+        return "";
     }
 
     function fixCurrent() {
@@ -406,11 +404,10 @@ MuseScore {
         var p = _problems[_current];
         var wanted = changeField.inputField.text.trim();
         curScore.startCmd();
-        var ok = applyFix(p, wanted);
+        var problem = applyFix(p, wanted);
         curScore.endCmd();
-        if (!ok) {
-            status.text = qsTr("\"Change to\" needs one piece per note: %1 pieces split by \"-\", like %2.")
-                .arg(p.last - p.first + 1).arg(p.suggestion);
+        if (problem) {
+            status.text = problem;
             return;
         }
         scan(p);
@@ -419,12 +416,18 @@ MuseScore {
     function fixAll() {
         if (_problems.length === 0)
             return;
-        var count = _problems.length;
+        var fixed = 0, byHand = 0;
         curScore.startCmd();
-        for (var i = 0; i < _problems.length; ++i)
-            applyFix(_problems[i], _problems[i].suggestion);
+        for (var i = 0; i < _problems.length; ++i) {
+            if (applyFix(_problems[i], _problems[i].suggestion))
+                ++byHand;
+            else
+                ++fixed;
+        }
         curScore.endCmd();
         scan(null);
-        status.text = qsTr("Fixed %1 words.").arg(count) + " " + summaryText();
+        status.text = qsTr("Fixed %1 words.").arg(fixed) + " "
+            + (byHand > 0 ? qsTr("Fix %1 by hand: only part of a syllable is formatted.").arg(byHand) + " " : "")
+            + summaryText();
     }
 }
